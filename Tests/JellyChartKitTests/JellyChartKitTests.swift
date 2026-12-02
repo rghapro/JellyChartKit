@@ -1,0 +1,434 @@
+import XCTest
+@testable import JellyChartKit
+
+final class JellyChartKitTests: XCTestCase {
+    // MARK: - MusicalKey
+
+    func testMusicalKeyParsingAndDisplay() {
+        XCTAssertEqual(MusicalKey(parsing: "G")?.displayName, "G")
+        XCTAssertEqual(MusicalKey(parsing: "F#m")?.displayName, "F#m")
+        XCTAssertEqual(MusicalKey(parsing: "Bb minor")?.displayName, "Bbm")
+        XCTAssertEqual(MusicalKey(parsing: "Key of Eb")?.displayName, "Eb")
+        XCTAssertNil(MusicalKey(parsing: "—"))
+        XCTAssertNil(MusicalKey(parsing: ""))
+    }
+
+    func testMusicalKeyTranspositionAndAccidentalAutoSelection() {
+        let g = MusicalKey(parsing: "G")!
+        XCTAssertEqual(g.shouldUseFlats, false)
+        XCTAssertEqual(g.transposed(bySemitones: 2).displayName, "A")
+        XCTAssertEqual(g.transposed(bySemitones: 1).displayName, "Ab")
+        XCTAssertEqual(g.transposed(bySemitones: -2).displayName, "F")
+        XCTAssertEqual(g.transposed(bySemitones: -2).shouldUseFlats, true)
+    }
+
+    // MARK: - ChordParser & ChordFormatter
+
+    func testChordParserAcceptsChordsAndRejectsProse() {
+        XCTAssertNotNil(ChordParser.parse("G"))
+        XCTAssertNotNil(ChordParser.parse("G/B"))
+        XCTAssertNotNil(ChordParser.parse("F#m7b5"))
+        XCTAssertNotNil(ChordParser.parse("Cmaj7"))
+        XCTAssertNotNil(ChordParser.parse("Gsus4"))
+        XCTAssertNotNil(ChordParser.parse("Aadd9"))
+        XCTAssertNotNil(ChordParser.parse("D2"))
+
+        XCTAssertNil(ChordParser.parse("Amazing"))
+        XCTAssertNil(ChordParser.parse("mighty"))
+        XCTAssertNil(ChordParser.parse("fortress"))
+        XCTAssertNil(ChordParser.parse("Grace"))
+        XCTAssertNil(ChordParser.parse("And"))
+    }
+
+    func testChordTranspositionAndCapo() {
+        let keyG = MusicalKey(parsing: "G")!
+        let keyA = MusicalKey(parsing: "A")!
+
+        // Song transposed G -> A (+2 semitones), no capo
+        XCTAssertEqual(ChordFormatter.formatToken("G", fromKey: keyG, toKey: keyA), "A")
+        XCTAssertEqual(ChordFormatter.formatToken("G/B", fromKey: keyG, toKey: keyA), "A/C#")
+        XCTAssertEqual(ChordFormatter.formatToken("Em7", fromKey: keyG, toKey: keyA), "F#m7")
+
+        // Song in A, acoustic player with Capo 2 plays G shapes
+        XCTAssertEqual(ChordFormatter.formatToken("A", fromKey: keyA, toKey: keyA, capo: 2), "G")
+        XCTAssertEqual(ChordFormatter.formatToken("A/C#", fromKey: keyA, toKey: keyA, capo: 2), "G/B")
+        XCTAssertEqual(ChordFormatter.formatToken("F#m7", fromKey: keyA, toKey: keyA, capo: 2), "Em7")
+
+        // Song in Bb, Capo 3 plays G shapes
+        let keyBb = MusicalKey(parsing: "Bb")!
+        XCTAssertEqual(ChordFormatter.formatToken("Bb", fromKey: keyBb, toKey: keyBb, capo: 3), "G")
+        XCTAssertEqual(ChordFormatter.formatToken("Eb", fromKey: keyBb, toKey: keyBb, capo: 3), "C")
+    }
+
+    func testNashvilleNumberSystemMajorAndMinor() {
+        let keyG = MusicalKey(parsing: "G")!
+        let keyA = MusicalKey(parsing: "A")!
+
+        XCTAssertEqual(ChordFormatter.formatToken("G", fromKey: keyG, toKey: keyA, notation: .nashvilleNumbers), "1")
+        XCTAssertEqual(ChordFormatter.formatToken("G/B", fromKey: keyG, toKey: keyA, notation: .nashvilleNumbers), "1/3")
+        XCTAssertEqual(ChordFormatter.formatToken("C", fromKey: keyG, toKey: keyA, notation: .nashvilleNumbers), "4")
+        XCTAssertEqual(ChordFormatter.formatToken("Em7", fromKey: keyG, toKey: keyA, capo: 2, notation: .nashvilleNumbers), "6m7")
+        XCTAssertEqual(ChordFormatter.formatToken("F", fromKey: keyG, toKey: keyG, notation: .nashvilleNumbers), "b7")
+
+        let keyAm = MusicalKey(parsing: "Am")!
+        XCTAssertEqual(ChordFormatter.formatToken("Am", fromKey: keyAm, toKey: keyAm, notation: .nashvilleNumbers), "1m")
+        XCTAssertEqual(ChordFormatter.formatToken("F", fromKey: keyAm, toKey: keyAm, notation: .nashvilleNumbers), "6")
+        XCTAssertEqual(ChordFormatter.formatToken("G", fromKey: keyAm, toKey: keyAm, notation: .nashvilleNumbers), "7")
+    }
+
+    // MARK: - ChordProParser & Serializer
+
+    func testChordProFixtureParseAndRoundTrip() throws {
+        let url = try XCTUnwrap(Bundle.module.url(forResource: "chordpro_sample", withExtension: "cho", subdirectory: "Fixtures"))
+        let text = try String(contentsOf: url, encoding: .utf8)
+        let chart = ChordProParser.parse(text)
+
+        XCTAssertEqual(chart.title, "Amazing Grace")
+        XCTAssertEqual(chart.artist, "John Newton")
+        XCTAssertEqual(chart.baseKey, "G")
+        XCTAssertEqual(chart.sections.map(\.name), ["Intro", "Verse 1", "Chorus", "Bridge"])
+        XCTAssertEqual(chart.sections[0].lines.first?.kind, .chordsOnly)
+        XCTAssertEqual(chart.sections[1].lines.first?.kind, .lyricAndChords)
+        XCTAssertEqual(chart.sections[3].lines.first?.kind, .comment)
+        XCTAssertEqual(chart.revisionHash.count, 64)
+
+        let serialized = ChordProSerializer.serialize(chart)
+        let reparsed = ChordProParser.parse(serialized)
+        XCTAssertEqual(reparsed.title, chart.title)
+        XCTAssertEqual(reparsed.artist, chart.artist)
+        XCTAssertEqual(reparsed.baseKey, chart.baseKey)
+        XCTAssertEqual(reparsed.sections.map(\.name), chart.sections.map(\.name))
+    }
+
+    // MARK: - PlainTextChartParser
+
+    func testPlainTextFixtureAndAmightyFortressSafety() throws {
+        let url = try XCTUnwrap(Bundle.module.url(forResource: "plaintext_sample", withExtension: "txt", subdirectory: "Fixtures"))
+        let text = try String(contentsOf: url, encoding: .utf8)
+        let chart = PlainTextChartParser.parse(text)
+
+        XCTAssertEqual(chart.title, "A Mighty Fortress")
+        XCTAssertEqual(chart.artist, "Martin Luther")
+        XCTAssertEqual(chart.baseKey, "D")
+        XCTAssertEqual(chart.sections.map(\.name), ["Verse 1", "Chorus"])
+
+        let verseLine = chart.sections[0].lines[0]
+        XCTAssertEqual(verseLine.kind, .lyricAndChords)
+        XCTAssertEqual(verseLine.plainLyrics, "A mighty fortress is our God")
+        XCTAssertEqual(verseLine.segments.compactMap(\.chord), ["D", "A", "Bm", "F#m"])
+
+        // Ensure a prose line starting with "A " is never mistaken for a chord-only line
+        XCTAssertFalse(PlainTextChartParser.isChordOnlyLine("A mighty fortress is our God"))
+        XCTAssertTrue(PlainTextChartParser.isChordOnlyLine("D    A/C#   Bm7   G"))
+    }
+
+    // MARK: - SectionMapper
+
+    func testSectionMapperBindingsAndFuzzyMatching() {
+        let chorusId = UUID()
+        let verse1Id = UUID()
+        let bridgeId = UUID()
+
+        let chart = SongChart(
+            title: "Test",
+            baseKey: "G",
+            sections: [
+                ChartSection(id: verse1Id, name: "Verse 1", abbreviation: "V1"),
+                ChartSection(id: chorusId, name: "Chorus", abbreviation: "C"),
+                ChartSection(id: bridgeId, name: "Bridge", abbreviation: "B")
+            ]
+        )
+
+        let countInId = UUID()
+        let arrangement = [
+            ArrangementSectionRef(id: countInId, name: "Count In", abbreviation: "Co"),
+            ArrangementSectionRef(name: "Verse 1", abbreviation: "V1"),
+            ArrangementSectionRef(name: "Chorus 1", abbreviation: "C1"),
+            ArrangementSectionRef(name: "Chorus 2", abbreviation: "C2"),
+            ArrangementSectionRef(name: "Bridge (Down)", abbreviation: "B")
+        ]
+
+        let resolved = SectionMapper.resolve(arrangementSections: arrangement, chart: chart)
+        XCTAssertEqual(resolved.count, 5)
+        XCTAssertNil(resolved[0].chartSection)
+        XCTAssertEqual(resolved[0].matchReason, .unbound)
+
+        XCTAssertEqual(resolved[1].chartSection?.id, verse1Id)
+        XCTAssertEqual(resolved[1].matchReason, .exactName)
+
+        XCTAssertEqual(resolved[2].chartSection?.id, chorusId)
+        XCTAssertEqual(resolved[2].matchReason, .baseName)
+
+        XCTAssertEqual(resolved[3].chartSection?.id, chorusId)
+        XCTAssertEqual(resolved[3].matchReason, .baseName)
+
+        XCTAssertEqual(resolved[4].chartSection?.id, bridgeId)
+        XCTAssertEqual(resolved[4].matchReason, .baseName)
+
+        // Explicit ID binding overrides normal matching
+        var customChart = chart
+        customChart.sectionBindings = [
+            SectionBinding(arrangementSectionId: countInId, arrangementSectionName: "Count In", chartSectionId: verse1Id)
+        ]
+        let resolvedWithBinding = SectionMapper.resolve(arrangementSections: arrangement, chart: customChart)
+        XCTAssertEqual(resolvedWithBinding[0].chartSection?.id, verse1Id)
+        XCTAssertEqual(resolvedWithBinding[0].matchReason, .explicitId)
+    }
+
+    func testChordProUnclosedBracketDoesNotHang() {
+        let singleUnclosed = ChordProParser.parse("[G")
+        XCTAssertEqual(singleUnclosed.sections.first?.lines.first?.kind, .lyricsOnly)
+        XCTAssertEqual(singleUnclosed.sections.first?.lines.first?.segments.first?.lyric, "[G")
+
+        let partialChordAfterValid = ChordProParser.parse("[G]Hello [C")
+        let line = partialChordAfterValid.sections.first?.lines.first
+        XCTAssertEqual(line?.kind, .lyricAndChords)
+        XCTAssertEqual(line?.segments.first?.chord, "G")
+        XCTAssertEqual(line?.segments.last?.lyric, "[C")
+
+        let unclosedHeaderAndInline = ChordProParser.parse("[Verse 1\n[G]Amazing [")
+        let secondLine = unclosedHeaderAndInline.sections.first?.lines.last
+        XCTAssertEqual(secondLine?.kind, .lyricAndChords)
+        XCTAssertEqual(secondLine?.segments.first?.chord, "G")
+        XCTAssertEqual(secondLine?.segments.last?.lyric, "[")
+    }
+
+    // MARK: - Sync Protocol Golden Fixture
+
+    func testSyncProtocolGoldenFixtureRoundTrip() throws {
+        struct FixtureEnvelope: Codable, Equatable {
+            let hello: ChartClientHello
+            let welcome: ChartServerWelcome
+            let events: [ChartSyncEvent]
+        }
+
+        let url = try XCTUnwrap(Bundle.module.url(forResource: "sync_events_v1", withExtension: "json", subdirectory: "Fixtures"))
+        let data = try Data(contentsOf: url)
+        let decoded = try JSONDecoder().decode(FixtureEnvelope.self, from: data)
+
+        XCTAssertEqual(decoded.hello.role, .charts)
+        XCTAssertEqual(decoded.welcome.protocolVersion, ChartSyncProtocolVersion)
+        XCTAssertEqual(decoded.events.count, 13)
+
+        let reencoded = try JSONEncoder().encode(decoded)
+        let redecoded = try JSONDecoder().decode(FixtureEnvelope.self, from: reencoded)
+        XCTAssertEqual(redecoded, decoded)
+    }
+
+    func testChartSetlistSongSummarySkipInChartsBackwardsCompatibility() throws {
+        let id = UUID()
+        let legacyJSON = """
+        {
+            "songId": "\(id.uuidString)",
+            "title": "Preservice Countdown",
+            "artist": "Church",
+            "bpm": 120,
+            "originalKey": "C",
+            "effectiveKey": "C",
+            "transposeSemitones": 0,
+            "timeSignatureNumerator": 4,
+            "timeSignatureDenominator": 4,
+            "sections": [],
+            "directionalCues": [],
+            "hasPdf": false
+        }
+        """
+        let legacyData = try XCTUnwrap(legacyJSON.data(using: .utf8))
+        let legacyDecoded = try JSONDecoder().decode(ChartSetlistSongSummary.self, from: legacyData)
+        XCTAssertFalse(legacyDecoded.skipInCharts)
+
+        let skippedSummary = ChartSetlistSongSummary(
+            songId: id,
+            title: "Preservice Countdown",
+            artist: "Church",
+            bpm: 120,
+            originalKey: "C",
+            effectiveKey: "C",
+            transposeSemitones: 0,
+            skipInCharts: true
+        )
+        let encoded = try JSONEncoder().encode(skippedSummary)
+        let redecoded = try JSONDecoder().decode(ChartSetlistSongSummary.self, from: encoded)
+        XCTAssertTrue(redecoded.skipInCharts)
+    }
+
+    func testSectionMapperOccurrenceAwareMatchingForDuplicateNames() {
+        let refrainA = ChartSection(
+            name: "Refrain",
+            lines: [ChartLine(kind: .lyricsOnly, segments: [ChordLyricSegment(lyric: "First refrain lyrics")])]
+        )
+        let refrainB = ChartSection(
+            name: "Refrain",
+            lines: [ChartLine(kind: .lyricsOnly, segments: [ChordLyricSegment(lyric: "Second refrain lyrics")])]
+        )
+        let chart = SongChart(title: "Test", baseKey: "C", sections: [refrainA, refrainB])
+
+        let r1 = ArrangementSectionRef(name: "Refrain")
+        let r2 = ArrangementSectionRef(name: "Refrain")
+        let r3 = ArrangementSectionRef(name: "Refrain")
+
+        let resolved = SectionMapper.resolve(arrangementSections: [r1, r2, r3], chart: chart)
+        XCTAssertEqual(resolved.count, 3)
+        XCTAssertEqual(resolved[0].chartSection?.id, refrainA.id)
+        XCTAssertEqual(resolved[1].chartSection?.id, refrainB.id)
+        XCTAssertEqual(resolved[2].chartSection?.id, refrainB.id)
+    }
+
+    func testSectionMapperGroupsConsecutiveIdenticalChartSections() {
+        let refrain = ChartSection(name: "Refrain")
+        let verse1 = ChartSection(name: "Verse 1")
+        let chart = SongChart(title: "Test", baseKey: "C", sections: [refrain, verse1])
+
+        let r1 = ArrangementSectionRef(name: "Refrain")
+        let r2 = ArrangementSectionRef(name: "Refrain")
+        let v1 = ArrangementSectionRef(name: "Verse 1")
+        let r3 = ArrangementSectionRef(name: "Refrain")
+
+        let resolved = SectionMapper.resolve(arrangementSections: [r1, r2, v1, r3], chart: chart)
+        let grouped = SectionMapper.groupConsecutive(resolved)
+
+        XCTAssertEqual(grouped.count, 3)
+        XCTAssertEqual(grouped[0].spanCount, 2)
+        XCTAssertTrue(grouped[0].contains(arrangementSectionId: r1.id))
+        XCTAssertTrue(grouped[0].contains(arrangementSectionId: r2.id))
+        XCTAssertEqual(grouped[0].activePartIndex(for: r1.id), 0)
+        XCTAssertEqual(grouped[0].activePartIndex(for: r2.id), 1)
+        XCTAssertNil(grouped[0].activePartIndex(for: v1.id))
+
+        XCTAssertEqual(grouped[1].spanCount, 1)
+        XCTAssertEqual(grouped[1].chartSection?.id, verse1.id)
+
+        XCTAssertEqual(grouped[2].spanCount, 1)
+        XCTAssertEqual(grouped[2].chartSection?.id, refrain.id)
+    }
+
+    func testChartSetlistSongSummaryTransitionFieldsBackwardsCompatibility() throws {
+        let id = UUID()
+        let legacyJSON = """
+        {
+            "songId": "\(id.uuidString)",
+            "title": "Song 1",
+            "artist": "Band",
+            "bpm": 120,
+            "originalKey": "C",
+            "effectiveKey": "C",
+            "transposeSemitones": 0
+        }
+        """
+        let legacyData = try XCTUnwrap(legacyJSON.data(using: .utf8))
+        let legacyDecoded = try JSONDecoder().decode(ChartSetlistSongSummary.self, from: legacyData)
+        XCTAssertNil(legacyDecoded.transitionType)
+        XCTAssertNil(legacyDecoded.transitionStartTime)
+
+        let withTransition = ChartSetlistSongSummary(
+            songId: id,
+            title: "Song 1",
+            artist: "Band",
+            bpm: 120,
+            originalKey: "C",
+            effectiveKey: "C",
+            transposeSemitones: 0,
+            transitionType: "overlap",
+            transitionStartTime: 184.5
+        )
+        let encoded = try JSONEncoder().encode(withTransition)
+        let redecoded = try JSONDecoder().decode(ChartSetlistSongSummary.self, from: encoded)
+        XCTAssertEqual(redecoded.transitionType, "overlap")
+        XCTAssertEqual(redecoded.transitionStartTime, 184.5)
+    }
+
+    func testSongSelectAllHailKingJesusChordProAndSectionMapping() {
+        let chordPro = """
+        {title: All Hail King Jesus}
+        {artist: Jeremy Riddle, Peter Mattis, Ran Jackson, Steffany Gretzinger}
+        {subtitle: (based on the recording by Jeremy Riddle)}
+        {key: C}
+        {tempo: 74}
+        {time: 4/4}
+        {ccli_license: 915716}
+        {ccli: 7097216}
+        {copyright: 2017 Jeremy Riddle Music Designee | Richmond Park Publishing | Bethel Music Publishing}
+        {footer: For use solely with the SongSelect® Terms of Use. All rights reserved. www.ccli.com}
+
+        {comment: Verse 1}
+        [C]  There was a moment when the lights went out
+
+        {comment: Verse 2}
+        [C]  There on a cross they made for sinners
+
+        {comment: Pre-Chorus 1}
+        For the [Dm]earth be - [Am]gan to [G]shake
+
+        {comment: Chorus 1A}
+        [C]  All hail King [Csus]Jesus
+
+        {comment: Turnaround}
+        [|] [C]              [|] [Csus]          [|] [C]              [|] [Csus]          [|] 
+
+        {comment: Verse 3}
+        [C]  There was a moment when the sky lit up
+
+        {comment: Pre-Chorus 2}
+        For in a [Dm]dark  [Am]cold   [G]tomb
+
+        {comment: Chorus 1B}
+        [Am]  All hail King [F]Jesus
+
+        {comment: Instrumental}
+        [|][G]    [Am]    [|][F] [.] [C]  [C/E] [|][G]    [Am]    [|][F] [.] [C]  [C/E] [|] 
+
+        {comment: Bridge}
+        Lift [N.C.]up your shout let us join with all of Heaven
+
+        {comment: Chorus 1a}
+        [C]  All hail King [Csus]Jesus
+
+        {comment: Turnaround}
+        [|] [C]              [|] [Csus]          [|] [C]              [|] [Csus]          [|]
+
+        {comment: Chorus 2}
+        [C]  All hail King [Csus]Jesus
+
+        {comment: Chorus 1c}
+        [F]  All hail King [G]Jesus
+
+        {comment: Outro}
+        [||:] [F]              [|] [G]              [|] [Am]             [|] [C/E]            [:||]
+
+
+        CCLI Song # 7097216
+        © 2017 Jeremy Riddle Music Designee | Richmond Park Publishing | Bethel Music Publishing
+        For use solely with the SongSelect® Terms of Use. All rights reserved. www.ccli.com
+        CCLI License # 915716
+        """
+
+        let chart = ChordProParser.parse(chordPro)
+        XCTAssertEqual(chart.title, "All Hail King Jesus")
+        XCTAssertEqual(chart.artist, "Jeremy Riddle, Peter Mattis, Ran Jackson, Steffany Gretzinger")
+        XCTAssertEqual(chart.baseKey, "C")
+        XCTAssertEqual(chart.sections.count, 15)
+
+        let outro = chart.sections.last
+        XCTAssertEqual(outro?.name, "Outro")
+        XCTAssertEqual(outro?.lines.count, 1)
+        XCTAssertEqual(outro?.lines.first?.kind, .chordsOnly)
+
+        let turnaround = chart.sections[4]
+        XCTAssertEqual(turnaround.name, "Turnaround")
+        XCTAssertEqual(turnaround.lines.first?.kind, .chordsOnly)
+
+        // [N.C.] stays un-transposed
+        let formattedNC = ChordFormatter.formatToken("N.C.", fromKey: MusicalKey(root: .c), toKey: MusicalKey(root: .d))
+        XCTAssertEqual(formattedNC, "N.C.")
+
+        // Variant suffix stripping in normalizedBaseName
+        XCTAssertEqual(SectionAbbreviation.normalizedBaseName("Chorus 1A"), "chorus")
+        XCTAssertEqual(SectionAbbreviation.normalizedBaseName("Chorus 1B"), "chorus")
+        XCTAssertEqual(SectionAbbreviation.normalizedBaseName("Chorus 1c"), "chorus")
+
+        let arrangement = [ArrangementSectionRef(name: "Chorus")]
+        let resolved = SectionMapper.resolve(arrangementSections: arrangement, chart: chart)
+        XCTAssertEqual(resolved.first?.matchReason, .baseName)
+        XCTAssertEqual(resolved.first?.chartSection?.name, "Chorus 1A")
+    }
+}
