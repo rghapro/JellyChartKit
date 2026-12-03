@@ -345,8 +345,8 @@ public enum SectionMapper {
             if fStart <= 0.02 && fEnd >= 0.98 {
                 return (section, false, nil)
             }
-            let startIdx = max(0, min(n - 1, Int(floor(fStart * Double(n) + 1e-6))))
-            let endExclusive = max(startIdx + 1, min(n, Int(ceil(fEnd * Double(n) - 1e-6))))
+            let startIdx = max(0, min(n - 1, Int((fStart * Double(n)).rounded())))
+            let endExclusive = max(startIdx + 1, min(n, Int((fEnd * Double(n)).rounded())))
             let endIdx = endExclusive - 1
             if startIdx == 0 && endIdx == n - 1 {
                 return (section, false, nil)

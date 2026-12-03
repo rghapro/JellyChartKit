@@ -231,6 +231,16 @@ final class JellyChartKitTests: XCTestCase {
         let twoFullGrouped = SectionMapper.groupConsecutive(SectionMapper.resolve(arrangementSections: twoFull, chart: chart))
         XCTAssertEqual(twoFullGrouped.count, 1)
         XCTAssertEqual(twoFullGrouped[0].spanCount, 2)
+
+        // 5. Audio-frame jitter around 0.5 rounds cleanly to exact 2-line halves
+        let jitterArr = [
+            ArrangementSectionRef(name: "Chorus", trimStartFraction: 0.0, trimEndFraction: 0.5000010416644965),
+            ArrangementSectionRef(name: "Chorus", trimStartFraction: 0.4999989583355037, trimEndFraction: 1.0)
+        ]
+        let jitterGrouped = SectionMapper.groupConsecutive(SectionMapper.resolve(arrangementSections: jitterArr, chart: chart))
+        XCTAssertEqual(jitterGrouped.count, 2)
+        XCTAssertEqual(jitterGrouped[0].chartSection?.lines.map(\.plainLyrics), ["Line 1", "Line 2"])
+        XCTAssertEqual(jitterGrouped[1].chartSection?.lines.map(\.plainLyrics), ["Line 3", "Line 4"])
     }
 
     func testChordProUnclosedBracketDoesNotHang() {
