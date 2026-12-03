@@ -8,6 +8,8 @@ public struct ArrangementSectionRef: Identifiable, Equatable, Hashable, Sendable
     public var colorHex: String?
     public var startTime: Double?
     public var endTime: Double?
+    public var trimStartFraction: Double?
+    public var trimEndFraction: Double?
 
     public init(
         id: UUID = UUID(),
@@ -15,7 +17,9 @@ public struct ArrangementSectionRef: Identifiable, Equatable, Hashable, Sendable
         abbreviation: String? = nil,
         colorHex: String? = nil,
         startTime: Double? = nil,
-        endTime: Double? = nil
+        endTime: Double? = nil,
+        trimStartFraction: Double? = nil,
+        trimEndFraction: Double? = nil
     ) {
         self.id = id
         self.name = name
@@ -23,6 +27,8 @@ public struct ArrangementSectionRef: Identifiable, Equatable, Hashable, Sendable
         self.colorHex = colorHex
         self.startTime = startTime
         self.endTime = endTime
+        self.trimStartFraction = trimStartFraction
+        self.trimEndFraction = trimEndFraction
     }
 }
 
@@ -42,15 +48,21 @@ public struct ResolvedChartSection: Identifiable, Equatable, Hashable, Sendable 
     public let arrangementSection: ArrangementSectionRef
     public let chartSection: ChartSection?
     public let matchReason: SectionMatchReason
+    public let isSliced: Bool
+    public let sliceLabel: String?
 
     public init(
         arrangementSection: ArrangementSectionRef,
         chartSection: ChartSection?,
-        matchReason: SectionMatchReason
+        matchReason: SectionMatchReason,
+        isSliced: Bool = false,
+        sliceLabel: String? = nil
     ) {
         self.arrangementSection = arrangementSection
         self.chartSection = chartSection
         self.matchReason = matchReason
+        self.isSliced = isSliced
+        self.sliceLabel = sliceLabel
     }
 }
 
@@ -61,6 +73,8 @@ public struct GroupedChartSection: Identifiable, Equatable, Hashable, Sendable {
     public let arrangementSections: [ArrangementSectionRef]
     public let chartSection: ChartSection?
     public let matchReason: SectionMatchReason
+    public let isSliced: Bool
+    public let sliceLabel: String?
 
     public var primaryArrangementSection: ArrangementSectionRef { arrangementSections[0] }
     public var arrangementSectionIds: [UUID] { arrangementSections.map(\.id) }
@@ -69,12 +83,16 @@ public struct GroupedChartSection: Identifiable, Equatable, Hashable, Sendable {
     public init(
         arrangementSections: [ArrangementSectionRef],
         chartSection: ChartSection?,
-        matchReason: SectionMatchReason
+        matchReason: SectionMatchReason,
+        isSliced: Bool = false,
+        sliceLabel: String? = nil
     ) {
         precondition(!arrangementSections.isEmpty, "GroupedChartSection requires at least one arrangementSection")
         self.arrangementSections = arrangementSections
         self.chartSection = chartSection
         self.matchReason = matchReason
+        self.isSliced = isSliced
+        self.sliceLabel = sliceLabel
     }
 
     public func contains(arrangementSectionId: UUID?) -> Bool {
@@ -247,20 +265,26 @@ public enum SectionMapper {
             // 1. Explicit ID binding
             if let binding = chart.sectionBindings.first(where: { $0.arrangementSectionId == arrSec.id }),
                let target = chartById[binding.chartSectionId] {
-                return ResolvedChartSection(arrangementSection: arrSec, chartSection: target, matchReason: .explicitId)
+                let (sliced, isSliced, sliceLabel) = applySlice(to: target, binding: binding, arrangementSection: arrSec)
+                return ResolvedChartSection(arrangementSection: arrSec, chartSection: sliced, matchReason: .explicitId, isSliced: isSliced, sliceLabel: sliceLabel)
             }
 
-            // 2. Explicit name binding
+            // 2. Explicit name binding (only when not scoped to a different arrangementSectionId)
             let arrNormExact = normalizeExact(arrSec.name)
-            if let binding = chart.sectionBindings.first(where: { normalizeExact($0.arrangementSectionName) == arrNormExact }),
+            if let binding = chart.sectionBindings.first(where: {
+                ($0.arrangementSectionId == nil || $0.arrangementSectionId == arrSec.id)
+                    && normalizeExact($0.arrangementSectionName) == arrNormExact
+            }),
                let target = chartById[binding.chartSectionId] {
-                return ResolvedChartSection(arrangementSection: arrSec, chartSection: target, matchReason: .explicitName)
+                let (sliced, isSliced, sliceLabel) = applySlice(to: target, binding: binding, arrangementSection: arrSec)
+                return ResolvedChartSection(arrangementSection: arrSec, chartSection: sliced, matchReason: .explicitName, isSliced: isSliced, sliceLabel: sliceLabel)
             }
 
             // 3. Exact normalized name match (occurrence-aware for duplicate section names)
             let exactMatches = chart.sections.filter { normalizeExact($0.name) == arrNormExact }
             if let target = pickOccurrence(key: "exact:\(arrNormExact)", candidates: exactMatches) {
-                return ResolvedChartSection(arrangementSection: arrSec, chartSection: target, matchReason: .exactName)
+                let (sliced, isSliced, sliceLabel) = applySlice(to: target, binding: nil, arrangementSection: arrSec)
+                return ResolvedChartSection(arrangementSection: arrSec, chartSection: sliced, matchReason: .exactName, isSliced: isSliced, sliceLabel: sliceLabel)
             }
 
             // 4. Base-name match (`Chorus 2` -> `Chorus`, `Bridge (Down)` -> `Bridge`)
@@ -268,7 +292,8 @@ public enum SectionMapper {
             if !arrBase.isEmpty {
                 let baseMatches = chart.sections.filter { SectionAbbreviation.normalizedBaseName($0.name) == arrBase }
                 if let target = pickOccurrence(key: "base:\(arrBase)", candidates: baseMatches) {
-                    return ResolvedChartSection(arrangementSection: arrSec, chartSection: target, matchReason: .baseName)
+                    let (sliced, isSliced, sliceLabel) = applySlice(to: target, binding: nil, arrangementSection: arrSec)
+                    return ResolvedChartSection(arrangementSection: arrSec, chartSection: sliced, matchReason: .baseName, isSliced: isSliced, sliceLabel: sliceLabel)
                 }
             }
 
@@ -277,12 +302,14 @@ public enum SectionMapper {
             let arrAbbrBase = arrAbbr.filter { !$0.isNumber }
             let abbrMatches = chart.sections.filter { $0.abbreviation.lowercased() == arrAbbr }
             if let target = pickOccurrence(key: "abbr:\(arrAbbr)", candidates: abbrMatches) {
-                return ResolvedChartSection(arrangementSection: arrSec, chartSection: target, matchReason: .abbreviation)
+                let (sliced, isSliced, sliceLabel) = applySlice(to: target, binding: nil, arrangementSection: arrSec)
+                return ResolvedChartSection(arrangementSection: arrSec, chartSection: sliced, matchReason: .abbreviation, isSliced: isSliced, sliceLabel: sliceLabel)
             }
             if !arrAbbrBase.isEmpty {
                 let abbrBaseMatches = chart.sections.filter { $0.abbreviation.lowercased().filter { !$0.isNumber } == arrAbbrBase }
                 if let target = pickOccurrence(key: "abbrBase:\(arrAbbrBase)", candidates: abbrBaseMatches) {
-                    return ResolvedChartSection(arrangementSection: arrSec, chartSection: target, matchReason: .abbreviation)
+                    let (sliced, isSliced, sliceLabel) = applySlice(to: target, binding: nil, arrangementSection: arrSec)
+                    return ResolvedChartSection(arrangementSection: arrSec, chartSection: sliced, matchReason: .abbreviation, isSliced: isSliced, sliceLabel: sliceLabel)
                 }
             }
 
@@ -291,24 +318,79 @@ public enum SectionMapper {
         }
     }
 
+    private static func applySlice(
+        to section: ChartSection,
+        binding: SectionBinding?,
+        arrangementSection: ArrangementSectionRef
+    ) -> (ChartSection, Bool, String?) {
+        let contentIndices = section.lines.indices.filter { section.lines[$0].kind != .empty }
+        guard !contentIndices.isEmpty else { return (section, false, nil) }
+        let n = contentIndices.count
+
+        if binding?.startLineIndex != nil || binding?.endLineIndex != nil {
+            let rawStart = max(0, min(n - 1, binding?.startLineIndex ?? 0))
+            let rawEnd = max(rawStart, min(n - 1, binding?.endLineIndex ?? (n - 1)))
+            if rawStart == 0 && rawEnd == n - 1 {
+                return (section, false, nil)
+            }
+            var sliced = section
+            sliced.lines = Array(section.lines[contentIndices[rawStart]...contentIndices[rawEnd]])
+            let label = rawStart == rawEnd ? "LINE \(rawStart + 1)" : "LINES \(rawStart + 1)–\(rawEnd + 1)"
+            return (sliced, true, label)
+        }
+
+        if arrangementSection.trimStartFraction != nil || arrangementSection.trimEndFraction != nil {
+            let fStart = max(0.0, min(1.0, arrangementSection.trimStartFraction ?? 0.0))
+            let fEnd = max(fStart, min(1.0, arrangementSection.trimEndFraction ?? 1.0))
+            if fStart <= 0.02 && fEnd >= 0.98 {
+                return (section, false, nil)
+            }
+            let startIdx = max(0, min(n - 1, Int(floor(fStart * Double(n) + 1e-6))))
+            let endExclusive = max(startIdx + 1, min(n, Int(ceil(fEnd * Double(n) - 1e-6))))
+            let endIdx = endExclusive - 1
+            if startIdx == 0 && endIdx == n - 1 {
+                return (section, false, nil)
+            }
+            var sliced = section
+            sliced.lines = Array(section.lines[contentIndices[startIdx]...contentIndices[endIdx]])
+            let label: String
+            if fStart <= 0.02 && fEnd <= 0.60 {
+                label = "1ST HALF"
+            } else if fStart >= 0.40 && fEnd >= 0.98 {
+                label = "2ND HALF"
+            } else {
+                label = "PARTIAL"
+            }
+            return (sliced, true, label)
+        }
+
+        return (section, false, nil)
+    }
+
     public static func groupConsecutive(_ resolved: [ResolvedChartSection]) -> [GroupedChartSection] {
         var groups: [GroupedChartSection] = []
         for item in resolved {
             if let last = groups.last,
                let lastChartId = last.chartSection?.id,
                let curChartId = item.chartSection?.id,
-               lastChartId == curChartId {
+               lastChartId == curChartId,
+               last.chartSection?.lines == item.chartSection?.lines,
+               last.sliceLabel == item.sliceLabel {
                 groups[groups.count - 1] = GroupedChartSection(
                     arrangementSections: last.arrangementSections + [item.arrangementSection],
                     chartSection: last.chartSection,
-                    matchReason: last.matchReason
+                    matchReason: last.matchReason,
+                    isSliced: last.isSliced,
+                    sliceLabel: last.sliceLabel
                 )
             } else {
                 groups.append(
                     GroupedChartSection(
                         arrangementSections: [item.arrangementSection],
                         chartSection: item.chartSection,
-                        matchReason: item.matchReason
+                        matchReason: item.matchReason,
+                        isSliced: item.isSliced,
+                        sliceLabel: item.sliceLabel
                     )
                 )
             }

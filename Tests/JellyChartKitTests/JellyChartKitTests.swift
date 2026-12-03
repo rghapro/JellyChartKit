@@ -175,6 +175,64 @@ final class JellyChartKitTests: XCTestCase {
         XCTAssertEqual(resolvedWithBinding[0].matchReason, .explicitId)
     }
 
+    func testTrimmedAndSplitSectionSlicing() {
+        let chorusId = UUID()
+        let lines = (1...4).map { idx in
+            ChartLine(kind: .lyricsOnly, segments: [ChordLyricSegment(lyric: "Line \(idx)")])
+        }
+        let chorus = ChartSection(id: chorusId, name: "Chorus", lines: lines)
+        let explicitId = UUID()
+        let chart = SongChart(
+            title: "Test",
+            baseKey: "C",
+            sections: [chorus],
+            sectionBindings: [
+                SectionBinding(arrangementSectionId: explicitId, arrangementSectionName: "Chorus", chartSectionId: chorusId, startLineIndex: 2, endLineIndex: 3)
+            ]
+        )
+
+        // 1. Split chorus (0..0.5 + 0.5..1.0) produces two separate cards instead of x2
+        let splitArr = [
+            ArrangementSectionRef(name: "Chorus", trimStartFraction: 0.0, trimEndFraction: 0.5),
+            ArrangementSectionRef(name: "Chorus", trimStartFraction: 0.5, trimEndFraction: 1.0)
+        ]
+        let splitGrouped = SectionMapper.groupConsecutive(SectionMapper.resolve(arrangementSections: splitArr, chart: chart))
+        XCTAssertEqual(splitGrouped.count, 2)
+        XCTAssertEqual(splitGrouped[0].sliceLabel, "1ST HALF")
+        XCTAssertEqual(splitGrouped[0].chartSection?.lines.map(\.plainLyrics), ["Line 1", "Line 2"])
+        XCTAssertEqual(splitGrouped[1].sliceLabel, "2ND HALF")
+        XCTAssertEqual(splitGrouped[1].chartSection?.lines.map(\.plainLyrics), ["Line 3", "Line 4"])
+
+        // 2. Full chorus + trimmed half chorus stays separate
+        let fullPlusHalf = [
+            ArrangementSectionRef(name: "Chorus"),
+            ArrangementSectionRef(name: "Chorus", trimStartFraction: 0.0, trimEndFraction: 0.5)
+        ]
+        let fullPlusHalfGrouped = SectionMapper.groupConsecutive(SectionMapper.resolve(arrangementSections: fullPlusHalf, chart: chart))
+        XCTAssertEqual(fullPlusHalfGrouped.count, 2)
+        XCTAssertNil(fullPlusHalfGrouped[0].sliceLabel)
+        XCTAssertEqual(fullPlusHalfGrouped[0].chartSection?.lines.count, 4)
+        XCTAssertEqual(fullPlusHalfGrouped[1].sliceLabel, "1ST HALF")
+        XCTAssertEqual(fullPlusHalfGrouped[1].chartSection?.lines.count, 2)
+
+        // 3. Explicit binding line-range overrides trim fractions
+        let overrideArr = [
+            ArrangementSectionRef(id: explicitId, name: "Chorus", trimStartFraction: 0.0, trimEndFraction: 0.5)
+        ]
+        let overrideResolved = SectionMapper.resolve(arrangementSections: overrideArr, chart: chart)
+        XCTAssertEqual(overrideResolved[0].sliceLabel, "LINES 3–4")
+        XCTAssertEqual(overrideResolved[0].chartSection?.lines.map(\.plainLyrics), ["Line 3", "Line 4"])
+
+        // 4. Two full choruses still collapse into x2
+        let twoFull = [
+            ArrangementSectionRef(name: "Chorus"),
+            ArrangementSectionRef(name: "Chorus")
+        ]
+        let twoFullGrouped = SectionMapper.groupConsecutive(SectionMapper.resolve(arrangementSections: twoFull, chart: chart))
+        XCTAssertEqual(twoFullGrouped.count, 1)
+        XCTAssertEqual(twoFullGrouped[0].spanCount, 2)
+    }
+
     func testChordProUnclosedBracketDoesNotHang() {
         let singleUnclosed = ChordProParser.parse("[G")
         XCTAssertEqual(singleUnclosed.sections.first?.lines.first?.kind, .lyricsOnly)

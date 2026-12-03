@@ -129,15 +129,21 @@ public struct SectionBinding: Equatable, Hashable, Sendable, Codable {
     public var arrangementSectionId: UUID?
     public var arrangementSectionName: String
     public var chartSectionId: UUID
+    public var startLineIndex: Int?
+    public var endLineIndex: Int?
 
     public init(
         arrangementSectionId: UUID? = nil,
         arrangementSectionName: String,
-        chartSectionId: UUID
+        chartSectionId: UUID,
+        startLineIndex: Int? = nil,
+        endLineIndex: Int? = nil
     ) {
         self.arrangementSectionId = arrangementSectionId
         self.arrangementSectionName = arrangementSectionName
         self.chartSectionId = chartSectionId
+        self.startLineIndex = startLineIndex
+        self.endLineIndex = endLineIndex
     }
 }
 
