@@ -1,10 +1,65 @@
 import Foundation
 import CryptoKit
 
-/// Whether a chart is stored as structured chord/lyric lines or a fallback PDF document.
+/// Whether a chart is stored as structured chord/lyric lines, a PDF document, or a MusicXML score.
 public enum ChartSourceFormat: String, Codable, Sendable, Hashable {
     case structured
     case pdf
+    case musicXml
+}
+
+/// Target instrument or role for a chart variant on a song.
+public enum ChartInstrumentRole: String, Codable, Sendable, CaseIterable, Hashable {
+    case chordChart
+    case leadSheet
+    case piano
+    case keys
+    case vocals
+    case acousticGuitar
+    case electricGuitar
+    case bass
+    case drums
+    case brass
+    case strings
+    case other
+
+    public var displayName: String {
+        switch self {
+        case .chordChart: return "Chord Chart"
+        case .leadSheet: return "Lead Sheet"
+        case .piano: return "Piano"
+        case .keys: return "Keys"
+        case .vocals: return "Vocals"
+        case .acousticGuitar: return "Acoustic Guitar"
+        case .electricGuitar: return "Electric Guitar"
+        case .bass: return "Bass"
+        case .drums: return "Drums"
+        case .brass: return "Brass"
+        case .strings: return "Strings"
+        case .other: return "Other"
+        }
+    }
+}
+
+/// Measure-range anchor inside an attached MusicXML score for a PeanutButter arrangement section.
+public struct MusicXmlSectionAnchor: Equatable, Hashable, Sendable, Codable {
+    public var arrangementSectionId: UUID?
+    public var arrangementSectionName: String
+    public var startMeasure: Int
+    public var endMeasure: Int?
+
+    public init(
+        arrangementSectionId: UUID? = nil,
+        arrangementSectionName: String,
+        startMeasure: Int,
+        endMeasure: Int? = nil
+    ) {
+        self.arrangementSectionId = arrangementSectionId
+        self.arrangementSectionName = arrangementSectionName
+        let clampedStart = max(1, startMeasure)
+        self.startMeasure = clampedStart
+        self.endMeasure = endMeasure.map { max(clampedStart, $0) }
+    }
 }
 
 /// A single chord-above-lyric slice inside a `ChartLine`.
@@ -113,7 +168,29 @@ public struct SongChart: Identifiable, Equatable, Hashable, Sendable, Codable {
     public var sectionBindings: [SectionBinding]
     public var pdfFilename: String?
     public var pdfSectionAnchors: [PDFSectionAnchor]
+    public var musicXmlFilename: String?
+    public var musicXmlSectionAnchors: [MusicXmlSectionAnchor]
+    public var hiddenPartIds: [String]
+    public var cutMeasures: [Int]
     public var revisionHash: String
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion
+        case id
+        case title
+        case artist
+        case baseKey
+        case sourceFormat
+        case sections
+        case sectionBindings
+        case pdfFilename
+        case pdfSectionAnchors
+        case musicXmlFilename
+        case musicXmlSectionAnchors
+        case hiddenPartIds
+        case cutMeasures
+        case revisionHash
+    }
 
     public init(
         schemaVersion: Int = SongChart.currentSchemaVersion,
@@ -126,6 +203,10 @@ public struct SongChart: Identifiable, Equatable, Hashable, Sendable, Codable {
         sectionBindings: [SectionBinding] = [],
         pdfFilename: String? = nil,
         pdfSectionAnchors: [PDFSectionAnchor] = [],
+        musicXmlFilename: String? = nil,
+        musicXmlSectionAnchors: [MusicXmlSectionAnchor] = [],
+        hiddenPartIds: [String] = [],
+        cutMeasures: [Int] = [],
         revisionHash: String? = nil
     ) {
         self.schemaVersion = schemaVersion
@@ -138,8 +219,35 @@ public struct SongChart: Identifiable, Equatable, Hashable, Sendable, Codable {
         self.sectionBindings = sectionBindings
         self.pdfFilename = pdfFilename
         self.pdfSectionAnchors = pdfSectionAnchors
+        self.musicXmlFilename = musicXmlFilename
+        self.musicXmlSectionAnchors = musicXmlSectionAnchors
+        self.hiddenPartIds = hiddenPartIds
+        self.cutMeasures = cutMeasures
         self.revisionHash = revisionHash ?? ""
         if revisionHash == nil || revisionHash?.isEmpty == true {
+            self.revisionHash = computeRevisionHash()
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? SongChart.currentSchemaVersion
+        self.id = try c.decode(UUID.self, forKey: .id)
+        self.title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        self.artist = try c.decodeIfPresent(String.self, forKey: .artist) ?? ""
+        self.baseKey = try c.decodeIfPresent(String.self, forKey: .baseKey) ?? "C"
+        self.sourceFormat = try c.decodeIfPresent(ChartSourceFormat.self, forKey: .sourceFormat) ?? .structured
+        self.sections = try c.decodeIfPresent([ChartSection].self, forKey: .sections) ?? []
+        self.sectionBindings = try c.decodeIfPresent([SectionBinding].self, forKey: .sectionBindings) ?? []
+        self.pdfFilename = try c.decodeIfPresent(String.self, forKey: .pdfFilename)
+        self.pdfSectionAnchors = try c.decodeIfPresent([PDFSectionAnchor].self, forKey: .pdfSectionAnchors) ?? []
+        self.musicXmlFilename = try c.decodeIfPresent(String.self, forKey: .musicXmlFilename)
+        self.musicXmlSectionAnchors = try c.decodeIfPresent([MusicXmlSectionAnchor].self, forKey: .musicXmlSectionAnchors) ?? []
+        self.hiddenPartIds = try c.decodeIfPresent([String].self, forKey: .hiddenPartIds) ?? []
+        self.cutMeasures = try c.decodeIfPresent([Int].self, forKey: .cutMeasures) ?? []
+        let decodedHash = try c.decodeIfPresent(String.self, forKey: .revisionHash) ?? ""
+        self.revisionHash = decodedHash
+        if decodedHash.isEmpty {
             self.revisionHash = computeRevisionHash()
         }
     }
@@ -154,10 +262,19 @@ public struct SongChart: Identifiable, Equatable, Hashable, Sendable, Codable {
         let sectionBindings: [SectionBinding]
         let pdfFilename: String?
         let pdfSectionAnchors: [PDFSectionAnchor]
+        let musicXmlFilename: String?
+        let musicXmlSectionAnchors: [MusicXmlSectionAnchor]?
+        let hiddenPartIds: [String]?
+        let cutMeasures: [Int]?
     }
 
     /// Computes a deterministic SHA-256 hex digest over the chart's content.
     public func computeRevisionHash() -> String {
+        let includeMusicXml = sourceFormat == .musicXml
+            || musicXmlFilename != nil
+            || !musicXmlSectionAnchors.isEmpty
+            || !hiddenPartIds.isEmpty
+            || !cutMeasures.isEmpty
         let payload = CanonicalHashPayload(
             schemaVersion: schemaVersion,
             title: title,
@@ -167,7 +284,11 @@ public struct SongChart: Identifiable, Equatable, Hashable, Sendable, Codable {
             sections: sections,
             sectionBindings: sectionBindings,
             pdfFilename: pdfFilename,
-            pdfSectionAnchors: pdfSectionAnchors
+            pdfSectionAnchors: pdfSectionAnchors,
+            musicXmlFilename: includeMusicXml ? musicXmlFilename : nil,
+            musicXmlSectionAnchors: includeMusicXml ? musicXmlSectionAnchors : nil,
+            hiddenPartIds: includeMusicXml ? hiddenPartIds : nil,
+            cutMeasures: includeMusicXml ? cutMeasures : nil
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]

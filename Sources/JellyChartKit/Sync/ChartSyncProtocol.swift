@@ -69,6 +69,66 @@ public struct DirectionalCueSummary: Identifiable, Codable, Sendable, Equatable,
     }
 }
 
+/// Metadata for one chart or instrument part attached to a song.
+public struct ChartVariantSummary: Identifiable, Codable, Sendable, Equatable, Hashable {
+    public let id: UUID
+    public let name: String
+    public let instrumentRole: ChartInstrumentRole
+    public let sourceFormat: ChartSourceFormat
+    public let revisionHash: String?
+    public let hasPdf: Bool
+    public let hasMusicXml: Bool
+    public let partNames: [String]
+    public let isDefault: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case instrumentRole
+        case sourceFormat
+        case revisionHash
+        case hasPdf
+        case hasMusicXml
+        case partNames
+        case isDefault
+    }
+
+    public init(
+        id: UUID = UUID(),
+        name: String,
+        instrumentRole: ChartInstrumentRole = .chordChart,
+        sourceFormat: ChartSourceFormat = .structured,
+        revisionHash: String? = nil,
+        hasPdf: Bool = false,
+        hasMusicXml: Bool = false,
+        partNames: [String] = [],
+        isDefault: Bool = false
+    ) {
+        self.id = id
+        self.name = name
+        self.instrumentRole = instrumentRole
+        self.sourceFormat = sourceFormat
+        self.revisionHash = revisionHash
+        self.hasPdf = hasPdf
+        self.hasMusicXml = hasMusicXml
+        self.partNames = partNames
+        self.isDefault = isDefault
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(UUID.self, forKey: .id)
+        self.name = try c.decode(String.self, forKey: .name)
+        self.instrumentRole = try c.decodeIfPresent(ChartInstrumentRole.self, forKey: .instrumentRole) ?? .chordChart
+        self.sourceFormat = try c.decodeIfPresent(ChartSourceFormat.self, forKey: .sourceFormat) ?? .structured
+        self.revisionHash = try c.decodeIfPresent(String.self, forKey: .revisionHash)
+        self.hasPdf = try c.decodeIfPresent(Bool.self, forKey: .hasPdf) ?? false
+        self.hasMusicXml = try c.decodeIfPresent(Bool.self, forKey: .hasMusicXml) ?? false
+        self.partNames = try c.decodeIfPresent([String].self, forKey: .partNames) ?? []
+        self.isDefault = try c.decodeIfPresent(Bool.self, forKey: .isDefault) ?? false
+    }
+}
+
 /// Metadata for one song in `ChartSetlistResponse` or `JellySetlistBundle`.
 public struct ChartSetlistSongSummary: Identifiable, Codable, Sendable, Equatable, Hashable {
     public var id: UUID { songId }
@@ -89,6 +149,7 @@ public struct ChartSetlistSongSummary: Identifiable, Codable, Sendable, Equatabl
     public let skipInCharts: Bool
     public let transitionType: String?
     public let transitionStartTime: TimeInterval?
+    public let chartVariants: [ChartVariantSummary]
 
     private enum CodingKeys: String, CodingKey {
         case songId
@@ -108,6 +169,7 @@ public struct ChartSetlistSongSummary: Identifiable, Codable, Sendable, Equatabl
         case skipInCharts
         case transitionType
         case transitionStartTime
+        case chartVariants
     }
 
     public init(
@@ -127,7 +189,8 @@ public struct ChartSetlistSongSummary: Identifiable, Codable, Sendable, Equatabl
         hasPdf: Bool = false,
         skipInCharts: Bool = false,
         transitionType: String? = nil,
-        transitionStartTime: TimeInterval? = nil
+        transitionStartTime: TimeInterval? = nil,
+        chartVariants: [ChartVariantSummary] = []
     ) {
         self.songId = songId
         self.sourceSongId = sourceSongId
@@ -146,6 +209,7 @@ public struct ChartSetlistSongSummary: Identifiable, Codable, Sendable, Equatabl
         self.skipInCharts = skipInCharts
         self.transitionType = transitionType
         self.transitionStartTime = transitionStartTime
+        self.chartVariants = chartVariants
     }
 
     public init(from decoder: Decoder) throws {
@@ -167,6 +231,7 @@ public struct ChartSetlistSongSummary: Identifiable, Codable, Sendable, Equatabl
         self.skipInCharts = try c.decodeIfPresent(Bool.self, forKey: .skipInCharts) ?? false
         self.transitionType = try c.decodeIfPresent(String.self, forKey: .transitionType)
         self.transitionStartTime = try c.decodeIfPresent(TimeInterval.self, forKey: .transitionStartTime)
+        self.chartVariants = try c.decodeIfPresent([ChartVariantSummary].self, forKey: .chartVariants) ?? []
     }
 }
 
@@ -201,6 +266,19 @@ public struct JellySetlistBundle: Codable, Sendable, Equatable {
     public let exportedAt: Date
     public let songs: [ChartSetlistSongSummary]
     public let charts: [String: SongChart]
+    public let variantCharts: [String: SongChart]?
+    public let variantMusicXml: [String: String]?
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion
+        case setlistId
+        case setlistName
+        case exportedAt
+        case songs
+        case charts
+        case variantCharts
+        case variantMusicXml
+    }
 
     public init(
         schemaVersion: Int = SongChart.currentSchemaVersion,
@@ -208,7 +286,9 @@ public struct JellySetlistBundle: Codable, Sendable, Equatable {
         setlistName: String,
         exportedAt: Date = Date(),
         songs: [ChartSetlistSongSummary],
-        charts: [String: SongChart]
+        charts: [String: SongChart],
+        variantCharts: [String: SongChart]? = nil,
+        variantMusicXml: [String: String]? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.setlistId = setlistId
@@ -216,6 +296,20 @@ public struct JellySetlistBundle: Codable, Sendable, Equatable {
         self.exportedAt = exportedAt
         self.songs = songs
         self.charts = charts
+        self.variantCharts = variantCharts
+        self.variantMusicXml = variantMusicXml
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? SongChart.currentSchemaVersion
+        self.setlistId = try c.decode(UUID.self, forKey: .setlistId)
+        self.setlistName = try c.decode(String.self, forKey: .setlistName)
+        self.exportedAt = try c.decodeIfPresent(Date.self, forKey: .exportedAt) ?? Date()
+        self.songs = try c.decode([ChartSetlistSongSummary].self, forKey: .songs)
+        self.charts = try c.decode([String: SongChart].self, forKey: .charts)
+        self.variantCharts = try c.decodeIfPresent([String: SongChart].self, forKey: .variantCharts)
+        self.variantMusicXml = try c.decodeIfPresent([String: String].self, forKey: .variantMusicXml)
     }
 }
 

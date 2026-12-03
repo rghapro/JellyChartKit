@@ -431,4 +431,91 @@ final class JellyChartKitTests: XCTestCase {
         XCTAssertEqual(resolved.first?.matchReason, .baseName)
         XCTAssertEqual(resolved.first?.chartSection?.name, "Chorus 1A")
     }
+
+    func testMusicXmlAndMultiChartVariantsBackwardsCompatibility() throws {
+        let songId = UUID()
+        let variantId = UUID()
+        let setlistId = UUID()
+
+        // 1. Legacy SongChart JSON without MusicXML fields decodes cleanly
+        let legacyChartJSON = """
+        {
+            "id": "\(songId.uuidString)",
+            "title": "Legacy Song",
+            "baseKey": "G",
+            "sourceFormat": "structured",
+            "sections": []
+        }
+        """
+        let legacyChart = try JSONDecoder().decode(SongChart.self, from: Data(legacyChartJSON.utf8))
+        XCTAssertEqual(legacyChart.sourceFormat, .structured)
+        XCTAssertNil(legacyChart.musicXmlFilename)
+        XCTAssertTrue(legacyChart.musicXmlSectionAnchors.isEmpty)
+        XCTAssertTrue(legacyChart.hiddenPartIds.isEmpty)
+        XCTAssertTrue(legacyChart.cutMeasures.isEmpty)
+        XCTAssertFalse(legacyChart.revisionHash.isEmpty)
+
+        // 2. MusicXML SongChart round-trips with anchors, hidden parts, and cuts
+        let anchor = MusicXmlSectionAnchor(
+            arrangementSectionId: UUID(),
+            arrangementSectionName: "Chorus",
+            startMeasure: 17,
+            endMeasure: 24
+        )
+        let xmlChart = SongChart(
+            id: variantId,
+            title: "Main Theme",
+            artist: "Band",
+            baseKey: "E",
+            sourceFormat: .musicXml,
+            musicXmlFilename: "MainTheme.musicxml",
+            musicXmlSectionAnchors: [anchor],
+            hiddenPartIds: ["P3"],
+            cutMeasures: [5, 6]
+        )
+        let xmlData = try JSONEncoder().encode(xmlChart)
+        let decodedXmlChart = try JSONDecoder().decode(SongChart.self, from: xmlData)
+        XCTAssertEqual(decodedXmlChart.sourceFormat, .musicXml)
+        XCTAssertEqual(decodedXmlChart.musicXmlFilename, "MainTheme.musicxml")
+        XCTAssertEqual(decodedXmlChart.musicXmlSectionAnchors, [anchor])
+        XCTAssertEqual(decodedXmlChart.hiddenPartIds, ["P3"])
+        XCTAssertEqual(decodedXmlChart.cutMeasures, [5, 6])
+        XCTAssertEqual(decodedXmlChart.revisionHash, xmlChart.revisionHash)
+
+        // 3. ChartVariantSummary + JellySetlistBundle round-trip & legacy decode
+        let variant = ChartVariantSummary(
+            id: variantId,
+            name: "Piano",
+            instrumentRole: .piano,
+            sourceFormat: .musicXml,
+            revisionHash: xmlChart.revisionHash,
+            hasPdf: false,
+            hasMusicXml: true,
+            partNames: ["Piano", "Vocals"],
+            isDefault: false
+        )
+        let summary = ChartSetlistSongSummary(
+            songId: songId,
+            title: "Main Theme",
+            artist: "Band",
+            bpm: 67.5,
+            originalKey: "E",
+            effectiveKey: "E",
+            transposeSemitones: 0,
+            chartVariants: [variant]
+        )
+        let bundle = JellySetlistBundle(
+            setlistId: setlistId,
+            setlistName: "Christmas Set",
+            songs: [summary],
+            charts: [songId.uuidString: legacyChart],
+            variantCharts: [variantId.uuidString: xmlChart],
+            variantMusicXml: [variantId.uuidString: "<score-partwise/>"]
+        )
+        let bundleData = try JSONEncoder().encode(bundle)
+        let decodedBundle = try JSONDecoder().decode(JellySetlistBundle.self, from: bundleData)
+        XCTAssertEqual(decodedBundle.songs.first?.chartVariants, [variant])
+        XCTAssertEqual(decodedBundle.variantCharts?[variantId.uuidString], xmlChart)
+        XCTAssertEqual(decodedBundle.variantMusicXml?[variantId.uuidString], "<score-partwise/>")
+    }
 }
