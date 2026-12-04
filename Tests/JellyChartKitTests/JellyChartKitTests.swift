@@ -629,4 +629,31 @@ final class JellyChartKitTests: XCTestCase {
         XCTAssertEqual(decodedBundle.variantCharts?[variantId.uuidString], xmlChart)
         XCTAssertEqual(decodedBundle.variantMusicXml?[variantId.uuidString], "<score-partwise/>")
     }
+
+    func testArrangementSectionRefStartBarAndBarCountRoundTripAndLegacyDecode() throws {
+        let secId = UUID()
+        let sec = ArrangementSectionRef(
+            id: secId,
+            name: "Chorus",
+            startTime: 16.0,
+            endTime: 32.0,
+            startBar: 9,
+            barCount: 8
+        )
+        let data = try JSONEncoder().encode(sec)
+        let decoded = try JSONDecoder().decode(ArrangementSectionRef.self, from: data)
+        XCTAssertEqual(decoded.startBar, 9)
+        XCTAssertEqual(decoded.barCount, 8)
+
+        let legacyJson = """
+        {
+          "id": "\(secId.uuidString)",
+          "name": "Chorus",
+          "abbreviation": "C"
+        }
+        """
+        let legacyDecoded = try JSONDecoder().decode(ArrangementSectionRef.self, from: Data(legacyJson.utf8))
+        XCTAssertNil(legacyDecoded.startBar)
+        XCTAssertNil(legacyDecoded.barCount)
+    }
 }

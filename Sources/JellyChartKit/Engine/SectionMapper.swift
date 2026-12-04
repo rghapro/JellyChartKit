@@ -10,6 +10,8 @@ public struct ArrangementSectionRef: Identifiable, Equatable, Hashable, Sendable
     public var endTime: Double?
     public var trimStartFraction: Double?
     public var trimEndFraction: Double?
+    public var startBar: Int?
+    public var barCount: Int?
 
     public init(
         id: UUID = UUID(),
@@ -19,7 +21,9 @@ public struct ArrangementSectionRef: Identifiable, Equatable, Hashable, Sendable
         startTime: Double? = nil,
         endTime: Double? = nil,
         trimStartFraction: Double? = nil,
-        trimEndFraction: Double? = nil
+        trimEndFraction: Double? = nil,
+        startBar: Int? = nil,
+        barCount: Int? = nil
     ) {
         self.id = id
         self.name = name
@@ -29,6 +33,8 @@ public struct ArrangementSectionRef: Identifiable, Equatable, Hashable, Sendable
         self.endTime = endTime
         self.trimStartFraction = trimStartFraction
         self.trimEndFraction = trimEndFraction
+        self.startBar = startBar
+        self.barCount = barCount
     }
 }
 
