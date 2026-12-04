@@ -106,6 +106,44 @@ public enum ChordParser {
     }
 }
 
+/// Structured formatted chord for rich UI rendering (e.g., superscripted Nashville extensions).
+public struct FormattedChord: Equatable, Hashable, Sendable {
+    public let root: String
+    public let quality: String
+    public let bass: String?
+    public let isNashville: Bool
+
+    public init(root: String, quality: String = "", bass: String? = nil, isNashville: Bool = false) {
+        self.root = root
+        self.quality = quality
+        self.bass = bass
+        self.isNashville = isNashville
+    }
+
+    /// Baseline portion of quality in Nashville mode (`"m"` stays on the baseline; extensions superscript).
+    public var nashvilleBaselineQuality: String {
+        guard isNashville else { return quality }
+        if quality == "m" { return "m" }
+        let lower = quality.lowercased()
+        if quality.hasPrefix("m") && !lower.hasPrefix("maj") && !lower.hasPrefix("min") {
+            return "m"
+        }
+        return ""
+    }
+
+    /// Superscripted extension/quality portion in Nashville mode (e.g. `"7"`, `"2"`, `"sus4"`, `"maj7"`).
+    public var nashvilleSuperscriptQuality: String {
+        guard isNashville else { return "" }
+        let base = nashvilleBaselineQuality
+        return String(quality.dropFirst(base.count))
+    }
+
+    public var plainText: String {
+        let bassPart = bass.map { "/\($0)" } ?? ""
+        return "\(root)\(quality)\(bassPart)"
+    }
+}
+
 /// Formats parsed chords for target key, capo position, and notation mode (Chords vs Nashville Numbers).
 public enum ChordFormatter {
     private static let majorScaleDegrees: [Int: String] = [
@@ -138,24 +176,28 @@ public enum ChordFormatter {
         11: "#7"
     ]
 
-    public static func format(
+    public static func formatParts(
         _ chord: ParsedChord,
         fromKey: MusicalKey,
         toKey: MusicalKey,
         capo: Int = 0,
         notation: ChordNotationMode = .chords,
         accidentalPreference: AccidentalPreference = .auto
-    ) -> String {
+    ) -> FormattedChord {
         switch notation {
         case .nashvilleNumbers:
             // Nashville Numbers are relative to the song's harmonic key (transposition- & capo-invariant).
             let table = fromKey.isMinor ? minorScaleDegrees : majorScaleDegrees
             let rootDegree = table[fromKey.root.semitones(to: chord.root)] ?? "1"
-            let bassPart = chord.bass.map { bass in
-                let bassDegree = table[fromKey.root.semitones(to: bass)] ?? "1"
-                return "/\(bassDegree)"
-            } ?? ""
-            return "\(rootDegree)\(chord.quality)\(bassPart)"
+            let bassDegree = chord.bass.map { bass in
+                table[fromKey.root.semitones(to: bass)] ?? "1"
+            }
+            return FormattedChord(
+                root: rootDegree,
+                quality: chord.quality,
+                bass: bassDegree,
+                isNashville: true
+            )
 
         case .chords:
             let shift = fromKey.semitones(to: toKey) - capo
@@ -171,9 +213,53 @@ public enum ChordFormatter {
             }
 
             let newRoot = chord.root.transposed(by: shift).name(preferFlats: preferFlats)
-            let bassPart = chord.bass.map { "/\($0.transposed(by: shift).name(preferFlats: preferFlats))" } ?? ""
-            return "\(newRoot)\(chord.quality)\(bassPart)"
+            let newBass = chord.bass.map { $0.transposed(by: shift).name(preferFlats: preferFlats) }
+            return FormattedChord(
+                root: newRoot,
+                quality: chord.quality,
+                bass: newBass,
+                isNashville: false
+            )
         }
+    }
+
+    public static func formatTokenParts(
+        _ rawChord: String,
+        fromKey: MusicalKey,
+        toKey: MusicalKey,
+        capo: Int = 0,
+        notation: ChordNotationMode = .chords,
+        accidentalPreference: AccidentalPreference = .auto
+    ) -> FormattedChord? {
+        guard let parsed = ChordParser.parse(rawChord) else {
+            return nil
+        }
+        return formatParts(
+            parsed,
+            fromKey: fromKey,
+            toKey: toKey,
+            capo: capo,
+            notation: notation,
+            accidentalPreference: accidentalPreference
+        )
+    }
+
+    public static func format(
+        _ chord: ParsedChord,
+        fromKey: MusicalKey,
+        toKey: MusicalKey,
+        capo: Int = 0,
+        notation: ChordNotationMode = .chords,
+        accidentalPreference: AccidentalPreference = .auto
+    ) -> String {
+        formatParts(
+            chord,
+            fromKey: fromKey,
+            toKey: toKey,
+            capo: capo,
+            notation: notation,
+            accidentalPreference: accidentalPreference
+        ).plainText
     }
 
     public static func formatToken(

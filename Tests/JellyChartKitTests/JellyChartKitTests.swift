@@ -76,6 +76,49 @@ final class JellyChartKitTests: XCTestCase {
         XCTAssertEqual(ChordFormatter.formatToken("G", fromKey: keyAm, toKey: keyAm, notation: .nashvilleNumbers), "7")
     }
 
+    func testNashvilleFormattedChordParts() {
+        let keyG = MusicalKey(parsing: "G")!
+
+        let d7 = ChordFormatter.formatTokenParts("D7", fromKey: keyG, toKey: keyG, notation: .nashvilleNumbers)
+        XCTAssertEqual(d7, FormattedChord(root: "5", quality: "7", bass: nil, isNashville: true))
+        XCTAssertEqual(d7?.nashvilleBaselineQuality, "")
+        XCTAssertEqual(d7?.nashvilleSuperscriptQuality, "7")
+
+        let d7Slash = ChordFormatter.formatTokenParts("D7/F#", fromKey: keyG, toKey: keyG, notation: .nashvilleNumbers)
+        XCTAssertEqual(d7Slash, FormattedChord(root: "5", quality: "7", bass: "7", isNashville: true))
+        XCTAssertEqual(d7Slash?.nashvilleBaselineQuality, "")
+        XCTAssertEqual(d7Slash?.nashvilleSuperscriptQuality, "7")
+
+        let c2 = ChordFormatter.formatTokenParts("C2", fromKey: keyG, toKey: keyG, notation: .nashvilleNumbers)
+        XCTAssertEqual(c2?.root, "4")
+        XCTAssertEqual(c2?.nashvilleBaselineQuality, "")
+        XCTAssertEqual(c2?.nashvilleSuperscriptQuality, "2")
+
+        let em = ChordFormatter.formatTokenParts("Em", fromKey: keyG, toKey: keyG, notation: .nashvilleNumbers)
+        XCTAssertEqual(em?.root, "6")
+        XCTAssertEqual(em?.nashvilleBaselineQuality, "m")
+        XCTAssertEqual(em?.nashvilleSuperscriptQuality, "")
+
+        let em7 = ChordFormatter.formatTokenParts("Em7", fromKey: keyG, toKey: keyG, notation: .nashvilleNumbers)
+        XCTAssertEqual(em7?.root, "6")
+        XCTAssertEqual(em7?.nashvilleBaselineQuality, "m")
+        XCTAssertEqual(em7?.nashvilleSuperscriptQuality, "7")
+
+        let gmaj7 = ChordFormatter.formatTokenParts("Gmaj7", fromKey: keyG, toKey: keyG, notation: .nashvilleNumbers)
+        XCTAssertEqual(gmaj7?.root, "1")
+        XCTAssertEqual(gmaj7?.nashvilleBaselineQuality, "")
+        XCTAssertEqual(gmaj7?.nashvilleSuperscriptQuality, "maj7")
+
+        let dsus4 = ChordFormatter.formatTokenParts("Dsus4", fromKey: keyG, toKey: keyG, notation: .nashvilleNumbers)
+        XCTAssertEqual(dsus4?.root, "5")
+        XCTAssertEqual(dsus4?.nashvilleBaselineQuality, "")
+        XCTAssertEqual(dsus4?.nashvilleSuperscriptQuality, "sus4")
+
+        let d7Chords = ChordFormatter.formatTokenParts("D7", fromKey: keyG, toKey: keyG, notation: .chords)
+        XCTAssertEqual(d7Chords, FormattedChord(root: "D", quality: "7", bass: nil, isNashville: false))
+        XCTAssertEqual(d7Chords?.nashvilleSuperscriptQuality, "")
+    }
+
     // MARK: - ChordProParser & Serializer
 
     func testChordProFixtureParseAndRoundTrip() throws {
