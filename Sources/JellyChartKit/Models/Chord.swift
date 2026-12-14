@@ -124,6 +124,7 @@ public struct FormattedChord: Equatable, Hashable, Sendable {
     public var nashvilleBaselineQuality: String {
         guard isNashville else { return quality }
         if quality == "m" { return "m" }
+        if quality == "maj" { return "maj" }
         let lower = quality.lowercased()
         if quality.hasPrefix("m") && !lower.hasPrefix("maj") && !lower.hasPrefix("min") {
             return "m"
@@ -176,6 +177,9 @@ public enum ChordFormatter {
         11: "#7"
     ]
 
+    private static let majorKeyMinorDegrees: Set<String> = ["2", "3", "6"]
+    private static let minorKeyMinorDegrees: Set<String> = ["1", "4", "5"]
+
     public static func formatParts(
         _ chord: ParsedChord,
         fromKey: MusicalKey,
@@ -192,9 +196,13 @@ public enum ChordFormatter {
             let bassDegree = chord.bass.map { bass in
                 table[fromKey.root.semitones(to: bass)] ?? "1"
             }
+            let minorDegrees = fromKey.isMinor ? minorKeyMinorDegrees : majorKeyMinorDegrees
+            let effectiveQuality = (chord.quality.isEmpty && minorDegrees.contains(rootDegree))
+                ? "maj"
+                : chord.quality
             return FormattedChord(
                 root: rootDegree,
-                quality: chord.quality,
+                quality: effectiveQuality,
                 bass: bassDegree,
                 isNashville: true
             )
